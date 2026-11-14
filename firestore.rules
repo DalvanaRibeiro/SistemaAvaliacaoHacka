@@ -1,0 +1,62 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signedIn(){return request.auth != null;}
+  function profile(){return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;}
+  function admin(){return signedIn() && profile().role == 'admin';}
+  function judge(){return signedIn() && profile().role == 'judge' && profile().judgeId is int && profile().judgeId >= 1 && profile().judgeId <= 5;}
+  function allowedProfile(email) {
+   return email == 'avaliador1@hackathon.test' || email == 'avaliador2@hackathon.test' ||
+    email == 'avaliador3@hackathon.test' || email == 'avaliador4@hackathon.test' ||
+    email == 'avaliador5@hackathon.test' || email == 'admin@hackathon.test';
+  }
+  function expectedJudgeId(email) {
+   return email == 'avaliador1@hackathon.test' ? 1 :
+    email == 'avaliador2@hackathon.test' ? 2 :
+    email == 'avaliador3@hackathon.test' ? 3 :
+    email == 'avaliador4@hackathon.test' ? 4 :
+    email == 'avaliador5@hackathon.test' ? 5 : 0;
+  }
+  function validOwnProfile() {
+   let email = request.auth.token.email;
+   let data = request.resource.data;
+   return allowedProfile(email) &&
+    (email == 'admin@hackathon.test' ?
+     (data.keys().hasOnly(['name','role']) && data.name == 'Coordenação' && data.role == 'admin') :
+     (data.keys().hasOnly(['name','role','judgeId']) && data.name == 'Avaliador ' + string(expectedJudgeId(email)) && data.role == 'judge' && data.judgeId == expectedJudgeId(email)));
+  }
+  match /users/{uid} {
+   allow read: if signedIn() && (request.auth.uid == uid || admin());
+   allow create: if signedIn() && request.auth.uid == uid && validOwnProfile();
+   allow update, delete: if false;
+  }
+  match /evaluations/{evalId} {
+   allow read: if admin() || (judge() && resource.data.judgeUid == request.auth.uid);
+   allow create: if judge() && evalId == request.resource.data.groupId + '_' + string(profile().judgeId)
+    && request.resource.data.judgeUid == request.auth.uid
+    && request.resource.data.judgeId == profile().judgeId
+    && request.resource.data.groupId in ['branco','azul-claro','azul-escuro','preto','cinza','branco-listrado','dourado','rosa','vermelho']
+    && request.resource.data.status in ['draft','submitted']
+    && request.resource.data.keys().hasOnly(['groupId','judgeId','judgeUid','judgeName','scores','notes','status','updatedAt','submittedAt'])
+    && validScores(request.resource.data.scores,request.resource.data.status);
+   allow update: if judge() && resource.data.judgeUid == request.auth.uid
+    && resource.data.status == 'draft'
+    && request.resource.data.judgeUid == resource.data.judgeUid
+    && request.resource.data.judgeId == resource.data.judgeId
+    && request.resource.data.groupId == resource.data.groupId
+    && request.resource.data.status in ['draft','submitted']
+    && request.resource.data.keys().hasOnly(['groupId','judgeId','judgeUid','judgeName','scores','notes','status','updatedAt','submittedAt'])
+    && validScores(request.resource.data.scores,request.resource.data.status);
+   allow delete: if admin();
+  }
+  function validScores(s,status){
+   return s.keys().hasAll(['a1','a2','a3','a4','a5','t1','t2','t3','t4','i1','i2'])
+    && s.keys().hasOnly(['a1','a2','a3','a4','a5','t1','t2','t3','t4','i1','i2'])
+    && validOne(s.a1,status) && validOne(s.a2,status) && validOne(s.a3,status)
+    && validOne(s.a4,status) && validOne(s.a5,status) && validOne(s.t1,status)
+    && validOne(s.t2,status) && validOne(s.t3,status) && validOne(s.t4,status)
+    && validOne(s.i1,status) && validOne(s.i2,status);
+  }
+  function validOne(n,status){return (status == 'draft' && n == null) || (n is number && n >= 0 && n <= 10);}
+ }
+}
